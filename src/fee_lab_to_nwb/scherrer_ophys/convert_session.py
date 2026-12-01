@@ -4,89 +4,98 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from natsort import natsorted
-from neuroconv.utils import load_dict_from_file, dict_deep_update
+from neuroconv.utils import dict_deep_update, load_dict_from_file
 
 from fee_lab_to_nwb.scherrer_ophys import ScherrerOphysNWBConverter
-from utils import get_timestamps_from_csv, shift_timestamps_to_start_from_zero
+from fee_lab_to_nwb.scherrer_ophys.utils import get_timestamps_from_csv, shift_timestamps_to_start_from_zero
 
-# The base folder path for the calcium imaging data
-ophys_folder_path = Path("/Volumes/t7-ssd/fee-lab-to-nwb/ophys")
-# The timestamp for the recording
-ophys_dataset_timestamp = "2021-07-26T13_50_50"
 
-# The file path to the behavior movie file
-behavior_movie_file_path = ophys_folder_path / f"home_arena_{ophys_dataset_timestamp}.avi"
-# The timestamps for the behavior movie file
-behavior_data_file_path = ophys_folder_path / f"home_pos-speed-in_{ophys_dataset_timestamp}.csv"
-# Add a description for the behavior movie
-behavior_movie_description = "Behavior video of animal moving in environment at ~30 fps"
+def session_to_nwb(
+    ophys_folder_path: str | Path,
+    nwbfile_path: str | Path,
+    ophys_dataset_timestamp: str = "2021-07-26T13_50_50",
+    stub_test: bool = False,
+    overwrite: bool = False,
+):
+    """
+    Convert a session of Kiloscope imaging data to NWB.
 
-# The list of file paths to the imaging (.avi) files
-ophys_file_paths = [
-    ophys_file_name
-    for ophys_file_name in ophys_folder_path.iterdir()
-    if ophys_file_name.suffix == ".avi" and ophys_file_name.stem.startswith("invivo")
-]
-# Sort the file paths to make sure they are in incremental order
-ophys_file_paths = natsorted(ophys_file_paths)
-# The timestamps for the imaging data
-ophys_timestamp_file_path = ophys_folder_path / f"invivo_{ophys_dataset_timestamp}.csv"
-# The file path to the extract output .mat file
-segmentation_data_file_path = ophys_folder_path / "extract_output.mat"
+    Parameters
+    ----------
+    ophys_folder_path : str or Path
+        The folder that contains the imaging (invivo_*.avi) files, the behavior video (home_arena_*.avi),
+        the acquisition times (.csv) and the EXTRACT output (extract_output.mat).
+    nwbfile_path : str or Path
+        The path of the NWB file. The behavior video is linked as an external file,
+        so the NWB file should be written next to the behavior video.
+    ophys_dataset_timestamp : str
+        The timestamp of the recording in the file names.
+    stub_test : bool
+        When True, only the first samples of the imaging and segmentation data are written.
+    overwrite : bool
+        Whether to overwrite an existing NWB file.
+    """
+    ophys_folder_path = Path(ophys_folder_path)
 
-# The NWB file path should be adjacent to the behavior movie file
-nwbfile_path = behavior_movie_file_path.parent / f"{ophys_folder_path.stem}_{ophys_dataset_timestamp}.nwb"
+    # The behavior video and the acquisition times of its frames
+    behavior_video_file_path = ophys_folder_path / f"home_arena_{ophys_dataset_timestamp}.avi"
+    behavior_data_file_path = ophys_folder_path / f"home_pos-speed-in_{ophys_dataset_timestamp}.csv"
 
-metadata_path = Path(__file__).parent / "metadata.yml"
-metadata_from_yaml = load_dict_from_file(metadata_path)
+    # The imaging (.avi) files in incremental order and the acquisition times of their frames
+    ophys_file_paths = natsorted(ophys_folder_path.glob("invivo_*.avi"))
+    ophys_timestamp_file_path = ophys_folder_path / f"invivo_{ophys_dataset_timestamp}.csv"
+    # The EXTRACT output
+    segmentation_data_file_path = ophys_folder_path / "extract_output.mat"
 
-source_data = dict(
-    Movie=dict(file_paths=[behavior_movie_file_path]),
-    Ophys=dict(
-        ophys_file_paths=ophys_file_paths,
-        timestamps_file_path=str(ophys_timestamp_file_path),
-    ),
-    Segmentation=dict(
-        file_path=str(segmentation_data_file_path),
-        timestamps_file_path=str(ophys_timestamp_file_path),
-    ),
-)
+    source_data = dict(
+        Video=dict(file_paths=[behavior_video_file_path], metadata_key="behavior_video"),
+        Ophys=dict(ophys_file_paths=ophys_file_paths, timestamps_file_path=ophys_timestamp_file_path),
+        Segmentation=dict(file_path=segmentation_data_file_path, timestamps_file_path=ophys_timestamp_file_path),
+    )
+    converter = ScherrerOphysNWBConverter(source_data=source_data)
 
-ophys_times = get_timestamps_from_csv(file_path=ophys_timestamp_file_path)
-behavior_times = get_timestamps_from_csv(file_path=behavior_data_file_path)
-# The timings of optical imaging are missing timezone information, therefore
-# we are adding the timezone information to the first time to get the offset
-tzinfo = behavior_times[0].tz if behavior_times[0].tz is not None else ZoneInfo("US/Eastern")
-offset = behavior_times[0] - ophys_times[0].replace(tzinfo=tzinfo)
-offset_in_seconds = offset.total_seconds()
-unadjusted_timestamps = shift_timestamps_to_start_from_zero(timestamps=behavior_times)
-adjusted_timestamps = list(unadjusted_timestamps + offset_in_seconds)
+    # The times of the imaging frames do not have timezone information,
+    # the timezone of the behavior video times is used.
+    ophys_times = get_timestamps_from_csv(file_path=ophys_timestamp_file_path)
+    behavior_times = get_timestamps_from_csv(file_path=behavior_data_file_path)
+    tzinfo = behavior_times[0].tz if behavior_times[0].tz is not None else ZoneInfo("US/Eastern")
+    # The first imaging frame is the start of the session, the behavior video times are relative to it.
+    session_start_time = ophys_times[0].replace(tzinfo=tzinfo)
+    offset_in_seconds = (behavior_times[0] - session_start_time).total_seconds()
+    behavior_timestamps = shift_timestamps_to_start_from_zero(timestamps=behavior_times) + offset_in_seconds
+    converter.data_interface_objects["Video"].set_aligned_timestamps(aligned_timestamps=[behavior_timestamps])
 
-conversion_options = dict(
-    Movie=dict(external_mode=True, timestamps=adjusted_timestamps, starting_times=[adjusted_timestamps[0]]),
-    Segmentation=dict(include_roi_acceptance=False),
-)
+    metadata = converter.get_metadata()
+    metadata_from_yaml = load_dict_from_file(Path(__file__).parent / "metadata.yml")
+    metadata = dict_deep_update(metadata, metadata_from_yaml)
+    metadata["NWBFile"].update(
+        session_start_time=session_start_time.to_pydatetime(),
+        session_id=ophys_dataset_timestamp.replace("_", "-"),
+    )
 
-ophys_dataset_converter = ScherrerOphysNWBConverter(source_data=source_data)
+    conversion_options = dict(
+        Ophys=dict(stub_test=stub_test),
+        Segmentation=dict(stub_test=stub_test),
+    )
+    converter.run_conversion(
+        nwbfile_path=nwbfile_path,
+        metadata=metadata,
+        conversion_options=conversion_options,
+        overwrite=overwrite,
+    )
 
-metadata = ophys_dataset_converter.get_metadata()
-metadata = dict_deep_update(metadata, metadata_from_yaml)
 
-# Use the first timestamp from the imaging recording as the start time of the session.
-session_start_time = ophys_times[0].replace(tzinfo=tzinfo)
+if __name__ == "__main__":
+    # The folder that contains the source data
+    ophys_folder_path = Path("/Volumes/T9/data/fee-lab-to-nwb/ophys")
+    ophys_dataset_timestamp = "2021-07-26T13_50_50"
+    # The behavior video is linked from the NWB file, the NWB file is written next to it.
+    nwbfile_path = ophys_folder_path / f"ophys_{ophys_dataset_timestamp}.nwb"
 
-metadata["NWBFile"].update(
-    session_start_time=session_start_time,
-    session_id=ophys_dataset_timestamp,
-)
-
-metadata["Behavior"]["Movies"][0].update(
-    description=behavior_movie_description,
-)
-
-ophys_dataset_converter.run_conversion(
-    nwbfile_path=nwbfile_path, metadata=metadata, conversion_options=conversion_options
-)
-
-# Make sure that the behavior movie file is in the same folder as the NWB file
-assert all(file in list(behavior_movie_file_path.parent.iterdir()) for file in [nwbfile_path, behavior_movie_file_path])
+    session_to_nwb(
+        ophys_folder_path=ophys_folder_path,
+        nwbfile_path=nwbfile_path,
+        ophys_dataset_timestamp=ophys_dataset_timestamp,
+        stub_test=False,
+        overwrite=True,
+    )
