@@ -1,5 +1,14 @@
 # Upcoming
 
+### Fixes
+* Fixed the `scherrer_ophys` metadata reported for DANDI:000691: the imaging data is written as `OnePhotonSeries`,
+  the device is the Kiloscope (optimized for field of view), the imaging plane has the indicator, location and
+  excitation wavelength, and the descriptions of the imaging movie, the behavior video and the EXTRACT footprints
+  state what the data is.
+
+### Improvements
+* Ported the `scherrer_ophys` conversion to `neuroconv` 0.10.2 and removed the custom segmentation extractor.
+
 # v1.1.0
 
 ### Fixes

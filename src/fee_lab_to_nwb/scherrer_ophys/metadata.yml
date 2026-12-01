@@ -1,21 +1,113 @@
 NWBFile:
-  session_description: Mouse exploring
+  session_description: >-
+    One-photon calcium imaging of cortex recorded with the head-mounted Kiloscope in a mouse
+    freely exploring a circular maze, with a simultaneous behavior video of the maze.
+  experiment_description: >-
+    Here we present a fluorescence microscope light path that enables imaging, during free behavior,
+    of thousands of neurons in mice and hundreds of neurons in juvenile songbirds. The light path
+    eliminates traditional illumination optics, allowing for head-mounted microscopes that have both
+    a lower weight and a larger field of view (FOV) than previously possible. Using this light path,
+    we designed two microscopes: one optimized for FOV (~4 mm FOV; 1.4 g), and the other optimized
+    for weight (1.0 mm FOV; 1.0 g). This dataset includes the calcium imaging data from one mouse
+    recorded with the microscope optimized for FOV (Kiloscope). For this experiment, we
+    stereotactically located a region of the mouse brain at coordinates associated with primary
+    visual and somatosensory regions, performed approximately 20 viral injections of GCaMP7f across
+    a 4-mm-diameter region of cortex, and then implanted a 4-mm-diameter glass window in the skull.
+    After letting each mouse recover, we installed our head-mounted microscope and allowed it to
+    freely explore a circular maze while recording calcium activity for several minutes.
   institution: Massachusetts Institute of Technology
   lab: Fee Lab
   experimenter:
-    - Scherrer, Joseph
-  virus: GCaMP7f
-  surgery: >
+    - Scherrer, Joseph R.
+  related_publications:
+    - https://doi.org/10.1038/s41592-023-01806-1
+  keywords:
+    - one-photon calcium imaging
+    - head-mounted microscope
+    - Kiloscope
+    - freely moving
+  virus: AAV1-syn-jGCaMP7f
+  surgery: >-
     4mm glass window implant over right visual and somatosensory cortex
 Subject:
-  subject_id: 4mm mouse 1
+  subject_id: 4mm-mouse-1
   genotype: C57/B6
   species: Mus musculus
   sex: M
   age: P3M # 3 months in ISO 8601 duration format
   description: ~20 virus injections in layer 2/3 of cortex
+Devices:
+  kiloscope:
+    name: Kiloscope
+    description: >-
+      Head-mounted one-photon fluorescence microscope optimized for field of view
+      (~4 mm FOV; 1.4 g), described in Scherrer et al. 2023.
+    manufacturer: Fee Lab, Massachusetts Institute of Technology
+  behavior_camera:
+    name: BehaviorCamera
+    description: Camera recording the maze during the imaging session.
 Ophys:
-  TwoPhotonSeries:
-    - name: TwoPhotonSeries
-      description: Calcium imaging data at ~30 fps in grayscale format
+  ImagingPlanes:
+    scherrer_ophys:
+      name: ImagingPlane
+      description: >-
+        The cortical surface imaged through a 4 mm diameter glass window over right visual
+        and somatosensory cortex.
+      device_metadata_key: kiloscope
+      excitation_lambda: 473.0 # fiber-coupled 473 nm laser
+      indicator: jGCaMP7f
+      location: Primary visual and somatosensory cortex, right hemisphere
+      optical_channel:
+        - name: OpticalChannel
+          description: Green fluorescence emission of jGCaMP7f.
+          emission_lambda: .nan # the emission wavelength is not available in the source data
+  MicroscopySeries:
+    scherrer_ophys:
+      name: OnePhotonSeries
+      description: >-
+        One-photon calcium imaging movie acquired at ~30 frames per second with the Kiloscope.
+        The frames are read from the AVI files written during acquisition and converted to
+        grayscale as green * 8 + blue / 8. No motion correction or other processing was applied
+        during the conversion to NWB. The paper applies NoRMCorre motion correction before
+        footprint extraction, the motion corrected movie is not included in this file.
+      unit: n.a.
+      imaging_plane_metadata_key: scherrer_ophys
+  PlaneSegmentations:
+    scherrer_ophys:
+      name: PlaneSegmentation
+      description: >-
+        All 2948 footprints returned by EXTRACT for this session, before manual curation.
+        The paper analyses the 2382 footprints that were kept after manual curation. The curated
+        subset is not marked in this file.
+      imaging_plane_metadata_key: scherrer_ophys
+  RoiResponses:
+    scherrer_ophys:
+      dff:
+        name: DfOverF
+        description: >-
+          Temporal weights returned by EXTRACT for all 2948 footprints (trace_output_option: nonneg),
+          one sample per imaging frame.
+        unit: n.a.
+  SegmentationImages:
+    scherrer_ophys:
+      summary_image:
+        name: summary_image
+        description: Summary image returned by EXTRACT.
+      f_per_pixel:
+        name: f_per_pixel
+        description: Baseline fluorescence per pixel returned by EXTRACT.
+      max_image:
+        name: max_image
+        description: Maximum projection image returned by EXTRACT.
+Behavior:
+  ExternalVideos:
+    behavior_video:
+      name: BehaviorVideo
+      description: >-
+        Video of the mouse exploring the circular maze. The acquisition times of the frames are stored
+        as timestamps and correspond to ~12.5 frames per second. The frame rate in the header of the AVI
+        file (30 frames per second) is not the acquisition rate. The position tracking code of the paper
+        (FeeLab/Feescope-Paper-Code, mouse_position_tracking.m) skips the first 1920 frames of this video,
+        during which the experimenter was handling the setup.
       unit: Frames
+      device_metadata_key: behavior_camera

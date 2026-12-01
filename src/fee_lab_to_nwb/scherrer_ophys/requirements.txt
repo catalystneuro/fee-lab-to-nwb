@@ -1,4 +1,5 @@
-opencv-python==4.5.5.64
+neuroconv[extract,video]==0.10.2
+# OpenCV 5 crashes when reading the uncompressed imaging AVI files
+opencv-python-headless<5
 natsort>=8.2.0
-neuroconv[ophys]==0.2.2
 ndx-extract>=0.2.0

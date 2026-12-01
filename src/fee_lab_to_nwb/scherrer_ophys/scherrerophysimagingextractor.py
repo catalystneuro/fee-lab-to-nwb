@@ -1,10 +1,10 @@
-from typing import Tuple, Optional
+"""Imaging extractor for the Kiloscope AVI files of the Fee lab."""
 
+from pathlib import Path
+
+import cv2
 import numpy as np
-from neuroconv.datainterfaces.behavior.video.video_utils import VideoCaptureContext
 from roiextractors import ImagingExtractor
-from neuroconv.utils import FilePathType, ArrayType
-from roiextractors.extraction_tools import NumpyArray
 
 
 def convert_rgb_frame_to_grayscale(rgb_frame: np.ndarray) -> np.ndarray:
@@ -13,78 +13,57 @@ def convert_rgb_frame_to_grayscale(rgb_frame: np.ndarray) -> np.ndarray:
     specified by the Fee lab: green * 8 + blue / 8. The data type of the resulting
     grayscale frame is uint16.
     """
-    # Cast values from uint8 to uint16
     green_color_data = rgb_frame[..., 1].astype(np.uint16)
     blue_color_data = rgb_frame[..., 2].astype(np.uint16)
-    # Apply custom conversion to frames : green * 8 + blue / 8
     gray_frame = (green_color_data * 8) + (blue_color_data / 8)
-    gray_frame = gray_frame.astype(np.uint16)
-
-    return gray_frame
+    return gray_frame.astype(np.uint16)
 
 
 class ScherrerOphysImagingExtractor(ImagingExtractor):
-    """Custom extractor for reading a single AVI file from the Fee lab imaging data."""
+    """Extractor for reading a single AVI file from the Fee lab imaging data."""
 
     extractor_name = "ScherrerOphysImaging"
 
-    def __init__(self, file_path: FilePathType):
+    def __init__(self, file_path: str | Path):
         super().__init__()
-        self.file_path = file_path
-        self.video_capture_context = VideoCaptureContext(str(self.file_path))
-        self._num_channels = 0
-        self._channel_names = ["channel_0"]
+        self.file_path = str(file_path)
 
-        with VideoCaptureContext(str(self.file_path)) as vc:
-            self._num_frames = vc.get_video_frame_count()
-            self._image_size = vc.get_frame_shape()[:-1]
-            self._sampling_frequency = vc.get_video_fps()
+        video_capture = cv2.VideoCapture(self.file_path)
+        assert video_capture.isOpened(), f"Could not open '{self.file_path}'."
+        self._num_samples = int(video_capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        num_rows = int(video_capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        num_columns = int(video_capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        self._image_shape = (num_rows, num_columns)
+        self._sampling_frequency = float(video_capture.get(cv2.CAP_PROP_FPS))
+        video_capture.release()
 
-    def get_frames(self, frame_idxs: ArrayType, channel: int = 0) -> NumpyArray:
-        frames = []
-        for frame_index in frame_idxs:
-            with VideoCaptureContext(str(self.file_path)) as vc:
-                rgb_frame = vc.get_video_frame(frame_number=frame_index)
+    def get_series(self, start_sample: int | None = None, end_sample: int | None = None) -> np.ndarray:
+        start_sample = start_sample if start_sample is not None else 0
+        end_sample = end_sample if end_sample is not None else self._num_samples
 
-            gray_frame = convert_rgb_frame_to_grayscale(rgb_frame)
-            frames.append(gray_frame[np.newaxis, ...])
+        series = np.empty(shape=(end_sample - start_sample, *self._image_shape), dtype=np.uint16)
+        video_capture = cv2.VideoCapture(self.file_path)
+        video_capture.set(cv2.CAP_PROP_POS_FRAMES, start_sample)
+        for sample_index in range(end_sample - start_sample):
+            success, bgr_frame = video_capture.read()
+            assert success, f"Could not read frame {start_sample + sample_index} from '{self.file_path}'."
+            # OpenCV returns the channels in blue, green, red order
+            series[sample_index] = convert_rgb_frame_to_grayscale(bgr_frame[..., ::-1])
+        video_capture.release()
 
-        concatenated_frames = np.concatenate(frames, axis=0)
-        return concatenated_frames
+        return series
 
-    def get_video(
-        self,
-        start_frame: Optional[int] = None,
-        end_frame: Optional[int] = None,
-        channel: Optional[int] = 0,
-    ) -> np.ndarray:
-        start_frame = start_frame if start_frame is not None else 0
-        end_frame = end_frame if end_frame is not None else self.get_num_frames()
+    def get_image_shape(self) -> tuple[int, int]:
+        return self._image_shape
 
-        # Set video current frame to start_frame
-        self.video_capture_context.current_frame = start_frame
-
-        video_shape = (end_frame - start_frame,) + self._image_size
-
-        video = np.empty(shape=video_shape, dtype=np.uint16)
-        for frame_number, rgb_frame in enumerate(self.video_capture_context):
-            video[frame_number, ...] = convert_rgb_frame_to_grayscale(rgb_frame)
-            if self.video_capture_context.current_frame == end_frame:
-                return video
-
-        return video
-
-    def get_image_size(self) -> Tuple:
-        return self._image_size
-
-    def get_num_frames(self) -> int:
-        return self._num_frames
+    def get_num_samples(self) -> int:
+        return self._num_samples
 
     def get_sampling_frequency(self) -> float:
         return self._sampling_frequency
 
-    def get_channel_names(self) -> list:
-        return self._channel_names
-
-    def get_num_channels(self) -> int:
-        return self._num_channels
+    def get_native_timestamps(
+        self, start_sample: int | None = None, end_sample: int | None = None
+    ) -> np.ndarray | None:
+        # The AVI files do not carry timestamps, the acquisition times are in the accompanying CSV file.
+        return None

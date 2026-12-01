@@ -3,17 +3,14 @@
 from pathlib import Path
 
 import numpy as np
-from neuroconv.utils import FilePathType
-from pandas import read_csv, to_datetime, Series
+from pandas import Series, read_csv, to_datetime
 
 
-def get_timestamps_from_csv(file_path: FilePathType) -> Series:
+def get_timestamps_from_csv(file_path: str | Path) -> Series:
     """
-    Extracts timestamps from a file.
+    Extracts the acquisition times from the first column of a CSV file.
     """
-
-    if isinstance(file_path, str):
-        file_path = Path(file_path)
+    file_path = Path(file_path)
 
     assert file_path.suffix == ".csv", f"{file_path} should be a .csv"
     assert file_path.exists(), f"{file_path} does not exist"
@@ -29,4 +26,4 @@ def shift_timestamps_to_start_from_zero(timestamps: Series) -> np.ndarray:
     Returns the elapsed time in seconds since the first timestamp.
     """
     elapsed_time_since_start = timestamps - timestamps[0]
-    return np.array(elapsed_time_since_start.apply(lambda x: x.total_seconds()))
+    return elapsed_time_since_start.dt.total_seconds().to_numpy()

@@ -1,69 +1,59 @@
-from typing import Optional
+"""Segmentation interface for the EXTRACT output of the Fee lab."""
+
+from pathlib import Path
 
 import numpy as np
+from ndx_extract import EXTRACTSegmentation
 from neuroconv.datainterfaces import ExtractSegmentationInterface
 from neuroconv.tools.nwb_helpers import get_module
-from neuroconv.utils import (
-    FilePathType,
-    OptionalFilePathType,
-    calculate_regular_series_rate,
-)
 from pynwb import NWBFile
-from ndx_extract import EXTRACTSegmentation
 
-from fee_lab_to_nwb.scherrer_ophys.scherrerophyssegmentationextractor import (
-    ScherrerOphysSegmentationExtractor,
-)
-from fee_lab_to_nwb.scherrer_ophys.utils import (
-    get_timestamps_from_csv,
-    shift_timestamps_to_start_from_zero,
-)
+from .utils import get_timestamps_from_csv, shift_timestamps_to_start_from_zero
 
 
 class ScherrerOphysSegmentationInterface(ExtractSegmentationInterface):
-    """Data interface for ExtractSegmentationExtractor."""
+    """
+    Data interface for the EXTRACT output of the Fee lab.
 
-    Extractor = ScherrerOphysSegmentationExtractor
+    The configuration parameters of EXTRACT are stored in the EXTRACTSegmentation container.
+    """
 
     def __init__(
         self,
-        file_path: FilePathType,
-        timestamps_file_path: FilePathType,
+        file_path: str | Path,
+        timestamps_file_path: str | Path,
         output_struct_name: str = "exOut",
+        metadata_key: str = "scherrer_ophys",
     ):
+        # The sampling frequency is replaced by the acquisition times from the CSV file below.
         super().__init__(
             file_path=file_path,
             sampling_frequency=30.0,
             output_struct_name=output_struct_name,
+            metadata_key=metadata_key,
         )
 
         timestamps = get_timestamps_from_csv(file_path=timestamps_file_path)
         timestamps = shift_timestamps_to_start_from_zero(timestamps=timestamps)
-        if not calculate_regular_series_rate(timestamps):
-            # only use timestamps if they are not regular
-            self.segmentation_extractor.set_times(times=timestamps)
+        num_samples = self.segmentation_extractor.get_num_samples()
+        assert (
+            len(timestamps) == num_samples
+        ), f"The number of timestamps ({len(timestamps)}) does not match the number of samples ({num_samples})."
+        self.segmentation_extractor.set_times(times=timestamps)
 
-    def add_image_segmentation(self, nwbfile: NWBFile, metadata: dict) -> NWBFile:
+    def add_image_segmentation(self, nwbfile: NWBFile) -> None:
         """
-        Adds the image segmentation specified by the metadata to the nwb file.
-        The image segmentation that is added contains the configuration parameters
-        from the EXTRACT output.
+        Add the EXTRACTSegmentation container, which holds the configuration parameters
+        of EXTRACT, to the NWB file. The plane segmentation is added to this container.
         """
-        image_segmentation_name = metadata["Ophys"]["ImageSegmentation"]["name"]
-        extract_segmentation_kwargs = self.get_extract_segmentation_kwargs()
-        image_segmentation = EXTRACTSegmentation(
-            name=image_segmentation_name,
-            **extract_segmentation_kwargs,
-        )
-
         ophys = get_module(nwbfile, "ophys", "contains optical physiology processed data")
+        image_segmentation = EXTRACTSegmentation(name="ImageSegmentation", **self.get_extract_segmentation_kwargs())
         ophys.add(image_segmentation)
-        return nwbfile
 
-    def get_extract_segmentation_kwargs(self):
+    def get_extract_segmentation_kwargs(self) -> dict:
         """
-        Returns the configuration parameters from the segmentation extractor in a format
-        specified in the EXTRACTSegmentation class.
+        Returns the configuration parameters from the segmentation extractor in the format
+        specified by the EXTRACTSegmentation class.
         """
         config = self.segmentation_extractor.config
         extract_segmentation_kwargs = dict()
@@ -93,32 +83,6 @@ class ScherrerOphysSegmentationInterface(ExtractSegmentationInterface):
 
         return extract_segmentation_kwargs
 
-    def run_conversion(
-        self,
-        nwbfile: NWBFile,
-        metadata: dict,
-        nwbfile_path: OptionalFilePathType = None,
-        overwrite: bool = False,
-        stub_test: bool = False,
-        stub_frames: int = 100,
-        include_roi_centroids: bool = True,
-        include_roi_acceptance: bool = True,
-        mask_type: Optional[str] = "image",
-        iterator_options: Optional[dict] = None,
-        compression_options: Optional[dict] = None,
-    ):
-        self.add_image_segmentation(nwbfile=nwbfile, metadata=metadata)
-
-        super().run_conversion(
-            nwbfile_path=nwbfile_path,
-            nwbfile=nwbfile,
-            metadata=metadata,
-            overwrite=overwrite,
-            stub_test=stub_test,
-            stub_frames=stub_frames,
-            include_roi_centroids=include_roi_centroids,
-            include_roi_acceptance=include_roi_acceptance,
-            mask_type=mask_type,
-            iterator_options=iterator_options,
-            compression_options=compression_options,
-        )
+    def add_to_nwbfile(self, nwbfile: NWBFile, metadata: dict | None = None, **conversion_options):
+        self.add_image_segmentation(nwbfile=nwbfile)
+        super().add_to_nwbfile(nwbfile=nwbfile, metadata=metadata, **conversion_options)
